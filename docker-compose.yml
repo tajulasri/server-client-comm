@@ -1,0 +1,166 @@
+services:
+  # NATS Server
+  nats:
+    image: nats:2.10-alpine
+    container_name: nats-server
+    ports:
+      - "4222:4222"  # Client connections
+      - "8222:8222"  # HTTP monitoring
+      - "6222:6222"  # Cluster connections
+    networks:
+      - filetransfer-network
+    command:
+      - "-js"
+      - "-m"
+      - "8222"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # LocalStack (S3 simulation)
+  localstack:
+    image: localstack/localstack:latest
+    container_name: localstack
+    ports:
+      - "4566:4566"
+    networks:
+      - filetransfer-network
+    environment:
+      - SERVICES=s3
+      - DEBUG=0
+      - PERSISTENCE=0
+    volumes:
+      - "localstack-data:/var/lib/localstack"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # LocalStack initializer
+  localstack-init:
+    image: amazon/aws-cli:latest
+    container_name: localstack-init
+    networks:
+      - filetransfer-network
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=us-east-1
+    entrypoint: /bin/sh
+    command: >
+      -c "
+      aws --endpoint-url=http://localstack:4566 s3 mb s3://file-transfers || true &&
+      echo 'S3 bucket initialized'
+      "
+
+  # File Transfer Server
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: filetransfer-server
+    ports:
+      - "8080:8080"   # HTTP API
+    depends_on:
+      nats:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+    networks:
+      - filetransfer-network
+    command: ["-nats", "nats://nats:4222", "-http-port", "8080", "-s3-endpoint", "http://localstack:4566", "-s3-bucket", "file-transfers"]
+    restart: unless-stopped
+
+  # Client 1 - Tenant 1, Restaurant 001
+  client-tenant1-restaurant001:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    container_name: client-tenant1-restaurant001
+    ports:
+      - "9090:9090"   # Metrics
+    depends_on:
+      nats:
+        condition: service_healthy
+      server:
+        condition: service_started
+    networks:
+      - filetransfer-network
+    volumes:
+      - ./test-files/tenant1-restaurant001:/home/files
+    command: ["-nats", "nats://nats:4222", "-tenant", "tenant-1", "-id", "restaurant-001", "-metrics-port", "9090"]
+    restart: unless-stopped
+
+  # Client 2 - Tenant 1, Restaurant 002
+  client-tenant1-restaurant002:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    container_name: client-tenant1-restaurant002
+    ports:
+      - "9092:9090"   # Metrics (mapped to different host port)
+    depends_on:
+      nats:
+        condition: service_healthy
+      server:
+        condition: service_started
+    networks:
+      - filetransfer-network
+    volumes:
+      - ./test-files/tenant1-restaurant002:/home/files
+    command: ["-nats", "nats://nats:4222", "-tenant", "tenant-1", "-id", "restaurant-002", "-metrics-port", "9090"]
+    restart: unless-stopped
+
+  # Client 3 - Tenant 2, Store 001
+  client-tenant2-store001:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    container_name: client-tenant2-store001
+    ports:
+      - "9093:9090"   # Metrics (mapped to different host port)
+    depends_on:
+      nats:
+        condition: service_healthy
+      server:
+        condition: service_started
+    networks:
+      - filetransfer-network
+    volumes:
+      - ./test-files/tenant2-store001:/home/files
+    command: ["-nats", "nats://nats:4222", "-tenant", "tenant-2", "-id", "store-001", "-metrics-port", "9090"]
+    restart: unless-stopped
+
+  # Client 4 - Tenant 2, Store 002
+  client-tenant2-store002:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    container_name: client-tenant2-store002
+    ports:
+      - "9094:9090"   # Metrics (mapped to different host port)
+    depends_on:
+      nats:
+        condition: service_healthy
+      server:
+        condition: service_started
+    networks:
+      - filetransfer-network
+    volumes:
+      - ./test-files/tenant2-store002:/home/files
+    command: ["-nats", "nats://nats:4222", "-tenant", "tenant-2", "-id", "store-002", "-metrics-port", "9090"]
+    restart: unless-stopped
+
+networks:
+  filetransfer-network:
+    driver: bridge
+
+volumes:
+  localstack-data:
+    driver: local

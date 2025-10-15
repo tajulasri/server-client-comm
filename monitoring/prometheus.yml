@@ -1,0 +1,35 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'filetransfer'
+    environment: 'production'
+
+scrape_configs:
+  # Server metrics
+  - job_name: 'filetransfer-server'
+    static_configs:
+      - targets: ['server:8080']
+        labels:
+          service: 'server'
+          component: 'backend'
+
+  # Client metrics (for Docker Compose with server)
+  - job_name: 'filetransfer-clients'
+    static_configs:
+      - targets:
+        - 'client-tenant1-restaurant001:9090'
+        - 'client-tenant1-restaurant002:9090'
+        - 'client-tenant2-store001:9090'
+        - 'client-tenant2-store002:9090'
+        labels:
+          service: 'client'
+          component: 'agent'
+
+  # NATS metrics
+  - job_name: 'nats'
+    static_configs:
+      - targets: ['nats:8222']
+        labels:
+          service: 'nats'
+          component: 'messaging'
