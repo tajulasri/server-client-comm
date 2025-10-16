@@ -17,14 +17,6 @@ go.work
 # Dependency directories
 vendor/
 
-# Build output
-server/server
-client/client
-cli/cli
-server
-client
-cli
-
 # Downloads directory
 downloads/
 *.txt
